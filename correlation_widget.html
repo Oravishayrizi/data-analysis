@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guess the correlation · Data Analytics</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #243447; background: #f5f7fa; }
+  main { max-width: 1060px; margin: auto; }
+  header { margin-bottom: 20px; }
+  h1 { margin: 0 0 8px; font-size: 30px; }
+  p { line-height: 1.5; margin: 0; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: center; }
+  .plot { background: white; border-radius: 12px; padding: 12px; }
+  canvas { display: block; width: 100%; aspect-ratio: 1; }
+  .panel { display: grid; gap: 18px; }
+  .card { background: white; border-radius: 12px; padding: 20px; }
+  label { display: block; font-size: 20px; font-weight: 600; }
+  input { display: block; text-align: center; color: #0063a7; font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 12px 0; padding: 8px; border: 1px solid #bac5d0; border-radius: 8px; }
+  input { width: 100%; accent-color: #0063a7; }
+  button { padding: 13px 18px; border: 2px solid #0063a7; border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; background: #0063a7; color: white; }
+  button.secondary { background: white; color: #0063a7; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #b35900; outline-offset: 4px; }
+  .result { min-height: 128px; }
+  .result strong { font-variant-numeric: tabular-nums; }
+  .success { color: #23723b; font-weight: 700; font-size: 22px; margin-bottom: 8px; }
+  .note { font-size: 14px; color: #657384; }
+  @media (max-width: 720px) { body { padding: 16px; } .layout { grid-template-columns: 1fr; gap: 16px; } .panel { gap: 12px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Guess the correlation</h1>
+    <p>How strong is the linear relationship? Estimate the sample correlation, r.</p>
+  </header>
+  <div class="layout">
+    <div class="plot"><canvas id="scatter" role="img" aria-label="Scatterplot of 50 randomized points. Estimate their linear correlation."></canvas></div>
+    <section class="panel" aria-label="Your guess and result">
+      <div class="card">
+        <label for="guess">Your guess for r</label>
+        <input id="guess" type="number" min="-1" max="1" step="any" placeholder="0.00" required aria-describedby="guessHint">
+        <p class="note" id="guessHint">Enter a number between −1 and 1.</p>
+      </div>
+      <button id="reveal">Check my guess</button>
+      <div class="card result" id="result" aria-live="polite"><p>Enter your guess, then check it.</p></div>
+      <button class="secondary" id="next">New points</button>
+      <p class="note">50 points per round. Each round has a new relationship and a new set of points.</p>
+    </section>
+  </div>
+</main>
+<script>
+const canvas = document.getElementById('scatter');
+const ctx = canvas.getContext('2d');
+const guess = document.getElementById('guess');
+const reveal = document.getElementById('reveal');
+const result = document.getElementById('result');
+let points = [];
+let actualR = 0;
+
+function normal() {
+  // Box–Muller: avoid log(0).
+  return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+}
+
+function correlation(data) {
+  const mx = data.reduce((sum, p) => sum + p.x, 0) / data.length;
+  const my = data.reduce((sum, p) => sum + p.y, 0) / data.length;
+  let xy = 0, xx = 0, yy = 0;
+  for (const p of data) {
+    xy += (p.x - mx) * (p.y - my);
+    xx += (p.x - mx) ** 2;
+    yy += (p.y - my) ** 2;
+  }
+  return Math.max(-1, Math.min(1, xy / Math.sqrt(xx * yy)));
+}
+
+function newRound() {
+  const rho = 2 * Math.random() - 1;
+  points = Array.from({ length: 50 }, () => {
+    const x = normal();
+    return { x, y: rho * x + Math.sqrt(1 - rho * rho) * normal() };
+  });
+  // Grade the displayed sample, not the population parameter used to generate it.
+  actualR = correlation(points);
+  guess.value = '';
+  guess.disabled = false;
+  reveal.disabled = false;
+  result.innerHTML = '<p>Enter your guess, then check it.</p>';
+  draw();
+}
+
+function draw() {
+  const width = canvas.getBoundingClientRect().width;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(width * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const pad = 46, span = width - 2 * pad;
+  // Equal ranges on a square plot avoid changing the apparent shape by stretching axes.
+  const limit = Math.max(3, ...points.flatMap(p => [Math.abs(p.x), Math.abs(p.y)])) * 1.12;
+  const sx = x => pad + (x + limit) / (2 * limit) * span;
+  const sy = y => width - pad - (y + limit) / (2 * limit) * span;
+  ctx.clearRect(0, 0, width, width);
+  ctx.lineWidth = 1;
+  ctx.font = '12px sans-serif';
+  for (let tick = Math.ceil(-limit); tick <= Math.floor(limit); tick++) {
+    ctx.strokeStyle = tick === 0 ? '#bac5d0' : '#edf0f4';
+    ctx.beginPath(); ctx.moveTo(sx(tick), pad); ctx.lineTo(sx(tick), width - pad); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, sy(tick)); ctx.lineTo(width - pad, sy(tick)); ctx.stroke();
+    ctx.fillStyle = '#657384'; ctx.textAlign = 'center';
+    ctx.fillText(tick, sx(tick), width - pad + 20);
+    ctx.textAlign = 'right'; ctx.fillText(tick, pad - 9, sy(tick) + 4);
+  }
+  ctx.strokeStyle = '#bac5d0'; ctx.strokeRect(pad, pad, span, span);
+  for (const p of points) {
+    ctx.beginPath(); ctx.arc(sx(p.x), sy(p.y), 4.5, 0, 2 * Math.PI);
+    ctx.fillStyle = 'rgba(0,99,167,.78)'; ctx.fill();
+    ctx.strokeStyle = 'white'; ctx.stroke();
+  }
+  ctx.fillStyle = '#243447'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('X', width / 2, width - 5);
+  ctx.save(); ctx.translate(14, width / 2); ctx.rotate(-Math.PI / 2); ctx.fillText('Y', 0, 0); ctx.restore();
+}
+
+reveal.addEventListener('click', () => {
+  if (!guess.reportValidity()) return;
+  const error = Math.abs(Number(guess.value) - actualR);
+  result.innerHTML = `${error < 0.05 ? '<p class="success">Molt bé!</p>' : ''}<p>Sample correlation: <strong>${actualR.toFixed(2)}</strong></p><p>Your absolute error: <strong>${error.toFixed(2)}</strong></p>`;
+  guess.disabled = true;
+  reveal.disabled = true;
+});
+guess.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !reveal.disabled) reveal.click();
+});
+document.getElementById('next').addEventListener('click', newRound);
+window.addEventListener('resize', draw);
+newRound();
+</script>
+</body>
+</html>
