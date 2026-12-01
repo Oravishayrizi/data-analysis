@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explore splines · Data Analytics</title>
+<style>
+  :root {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #233344;
+    --blue: #0063a7;
+    --orange: #a34a14;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: transparent; }
+  .wrapper {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: center;
+    gap: 18px;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 12px;
+  }
+  figure { margin: 0; min-width: 0; }
+  .plot { position: relative; }
+  canvas { display: block; width: 100%; height: clamp(300px, 74vh, 560px); }
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px 16px;
+    margin-top: 6px;
+    color: #455668;
+    font-size: .82rem;
+  }
+  .key { display: inline-flex; gap: 6px; align-items: center; }
+  .key::before { content: ""; flex: none; width: 17px; }
+  .key-points::before { width: 8px; height: 8px; background: #8d9ba8; border-radius: 50%; }
+  .key-line::before { height: 3px; background: var(--blue); border-radius: 2px; }
+  .key-knot::before { width: 10px; height: 10px; background: var(--orange); border-radius: 50%; }
+  .knot {
+    position: absolute;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: transparent;
+    cursor: grab;
+    touch-action: none;
+  }
+  .knot::before {
+    content: "";
+    position: absolute;
+    inset: 9px;
+    border: 2px solid white;
+    border-radius: 50%;
+    background: var(--orange);
+    box-shadow: 0 0 0 1px var(--orange);
+  }
+  .knot:hover::before, .knot:focus-visible::before { inset: 7px; }
+  .knot:active { cursor: grabbing; }
+  .knot:focus-visible { z-index: 1; }
+  :focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+  .panel { display: grid; gap: 12px; min-width: 0; }
+  h1 { margin: 0; font-size: 1.5rem; }
+  h2 { margin: 0; font-size: 1rem; }
+  p { margin: 0; }
+  .instructions { font-size: .95rem; line-height: 1.4; }
+  .controls, .results { display: grid; gap: 8px; padding: 10px 12px; border-radius: 8px; }
+  .controls { background: #f5f5f5; }
+  .results { background: #e7f2fa; }
+  .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .choices button {
+    min-height: 42px;
+    border: 2px solid var(--blue);
+    border-radius: 8px;
+    background: white;
+    color: var(--blue);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .choices button[aria-pressed="true"], .choices button:hover { background: var(--blue); color: white; }
+  .hint { color: #455668; font-size: .82rem; line-height: 1.35; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: .38rem 0; border-top: 1px solid #c5dbe9; text-align: left; }
+  thead th { color: #455668; font-size: .78rem; font-weight: 600; }
+  td { font-size: .91rem; }
+  td:last-child, th:last-child { padding-left: 4px; text-align: right; }
+  td:last-child { color: var(--blue); font-weight: 700; }
+  @media (max-width: 720px) {
+    .wrapper { grid-template-columns: 1fr; align-items: start; gap: 14px; padding: 10px; }
+    canvas { height: clamp(280px, 46vh, 400px); }
+    .panel { width: 100%; max-width: 500px; justify-self: center; }
+  }
+</style>
+</head>
+<body>
+<main class="wrapper">
+  <figure>
+    <div class="plot">
+      <canvas id="plot" role="img" aria-label="Vienna hotel prices in US dollars against distance from the city center in miles, with a fitted piecewise linear regression."></canvas>
+      <button class="knot" type="button" role="slider" aria-label="Knot 1" aria-describedby="knot-hint" hidden></button>
+      <button class="knot" type="button" role="slider" aria-label="Knot 2" aria-describedby="knot-hint" hidden></button>
+      <button class="knot" type="button" role="slider" aria-label="Knot 3" aria-describedby="knot-hint" hidden></button>
+    </div>
+    <figcaption>
+      <span class="key key-points">Hotels</span>
+      <span class="key key-line">Fitted spline</span>
+      <span class="key key-knot">Draggable knot</span>
+    </figcaption>
+  </figure>
+  <section class="panel" aria-labelledby="heading">
+    <h1 id="heading">Explore splines</h1>
+    <p class="instructions">Drag an orange knot to refit all the connected segments. The slope can change at each knot.</p>
+    <div class="controls">
+      <h2 id="count-heading">Number of knots</h2>
+      <div class="choices" id="choices" role="group" aria-labelledby="count-heading">
+        <button type="button" data-count="1" aria-pressed="true">1</button>
+        <button type="button" data-count="2" aria-pressed="false">2</button>
+        <button type="button" data-count="3" aria-pressed="false">3</button>
+      </div>
+      <p class="hint" id="knot-hint">To use the keyboard, focus a knot and press ← or →.</p>
+    </div>
+    <div class="results">
+      <h2 id="slope-heading">Fitted segment slopes</h2>
+      <table aria-labelledby="slope-heading">
+        <thead><tr><th scope="col">Distance (mi)</th><th scope="col">Slope (USD/mi)</th></tr></thead>
+        <tbody id="slopes" aria-live="polite"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+
+// Week 10 Vienna hotel sample: distance in miles and price in USD.
+const hotels = [
+  [1.7, 81], [1.4, 85], [1.7, 83], [1.2, 82], [0.9, 103], [1, 150], [1.1, 60], [0.8, 128],
+  [1.7, 85], [0.9, 77], [0.8, 78], [0.9, 78], [4.2, 77], [3.9, 77], [3.6, 95], [2.9, 208],
+  [3.4, 87], [2, 54], [1.7, 99], [1.7, 75], [2.1, 76], [1.9, 91], [1.7, 71], [0.2, 113],
+  [0.3, 156], [0.3, 133], [0.5, 123], [0.3, 219], [0.3, 152], [0.1, 115], [0.2, 138], [0.1, 146],
+  [0.5, 98], [0.3, 121], [0.2, 149], [0.3, 120], [0.4, 157], [0.2, 112], [0.3, 138], [0.3, 158],
+  [0.2, 218], [0.1, 218], [0.3, 135], [0.5, 179], [0.7, 157], [0.3, 146], [0.1, 157], [0.3, 108],
+  [0.8, 127], [0.4, 163], [0.1, 231], [0.4, 116], [0.6, 166], [0.3, 169], [0, 242], [0.5, 223],
+  [0.3, 149], [0.5, 114], [0.2, 139], [1.4, 79], [0.9, 110], [0.9, 88], [1.6, 59], [0.9, 119],
+  [0.9, 152], [1, 102], [1.1, 54], [1, 94], [0.9, 115], [0.9, 68], [0.2, 153], [0.3, 169],
+  [0.5, 182], [0.1, 142], [0.6, 110], [1.4, 82], [1.7, 82], [1.8, 66], [0.8, 169], [1.5, 109],
+  [0.7, 104], [0.9, 145], [0.8, 85], [1.3, 110], [0.6, 134], [1.3, 79], [1, 132], [0.6, 128],
+  [1.5, 99], [1.8, 86], [1, 63], [0.6, 134], [0.9, 79], [0.5, 138], [1, 113], [1.5, 84],
+  [0.9, 68], [1.5, 102], [1.6, 82], [1.1, 66], [0.8, 113], [1, 106], [1.6, 89], [0.8, 106],
+  [0.8, 100], [0.7, 75], [0.8, 84], [0.5, 151], [0.9, 87], [0.5, 117], [1.9, 120], [1.9, 383],
+  [1.5, 174], [2, 63], [1.5, 100], [1.4, 86], [1.8, 67], [1.3, 129], [1.3, 86], [0.7, 131],
+  [1.4, 80], [1.1, 93], [1.9, 77], [0.8, 140], [1, 99], [1.4, 105], [1.7, 100], [1.1, 82],
+  [1.8, 82], [1.9, 87], [1.6, 100], [1.6, 84], [0.8, 98], [1.8, 99], [1.6, 76], [0.8, 113],
+  [0.9, 110], [1, 184], [1.7, 99], [0.8, 122], [1.7, 122], [1.7, 105], [1.4, 109], [1.2, 105],
+  [3.1, 52], [4.1, 80], [1.8, 70], [1.9, 136], [2.1, 80], [2.4, 81], [3.6, 66], [2.8, 77],
+  [2.1, 69], [2.1, 83], [1.8, 77], [1.7, 121], [3.6, 68], [2, 63], [2.1, 101], [2.6, 75],
+  [3.6, 156], [3.7, 56], [2.4, 82], [2.6, 82], [4.1, 106], [3.1, 85], [2.6, 83], [2.9, 92],
+  [2, 117], [3.9, 66], [3.7, 81], [3.5, 109], [3.1, 97], [4.8, 74], [3.7, 69], [3.9, 83],
+  [3.9, 50], [3.7, 77], [5.3, 102], [6.6, 130], [3.2, 78], [3.3, 76], [4.5, 68], [2.7, 116],
+  [2.2, 172], [2.4, 87], [4.6, 90], [2.7, 100], [1.9, 84], [2.1, 185], [3, 85], [1.6, 110],
+  [1.6, 86], [1, 118], [0.9, 126], [1.3, 92], [0.8, 197], [1.2, 135], [1.2, 125], [0.8, 134],
+  [0.9, 91], [0.8, 110], [1.2, 100], [1.5, 95], [1.5, 73], [1, 100], [1.4, 58]
+];
+
+// Knot values are integers in tenths of a mile. Keep enough distinct
+// distances on either side to identify the fit for every allowed placement.
+const defaultKnots = [11, 20, 40];
+const minKnot = 2;
+const maxKnot = 53;
+const knotGap = 3;
+let knots = defaultKnots.slice(0, 1);
+const domain = [0, 6.6];
+
+function dot(a, b) {
+  let total = 0;
+  for (let i = 0; i < a.length; i++) total += a[i] * b[i];
+  return total;
+}
+
+function fitSpline(knotTenths) {
+  const values = knotTenths.map(knot => knot / 10);
+  const x = Float64Array.from(hotels, ([distance]) => distance);
+  const y = Float64Array.from(hotels, ([, price]) => price);
+  const columns = [
+    new Float64Array(x.length).fill(1),
+    x,
+    ...values.map(knot => x.map(distance => Math.max(distance - knot, 0)))
+  ];
+  const size = columns.length;
+  const upper = Array.from({length: size}, () => new Float64Array(size));
+  const coefficients = new Float64Array(size);
+
+  // QR factorization of [1, distance, (distance - knot)+, ...].
+  for (let i = 0; i < size; i++) {
+    const column = columns[i];
+    const norm = Math.sqrt(dot(column, column));
+    upper[i][i] = norm;
+    for (let row = 0; row < column.length; row++) column[row] /= norm;
+    coefficients[i] = dot(column, y);
+    for (let j = i + 1; j < size; j++) {
+      const remaining = columns[j];
+      const projection = dot(column, remaining);
+      upper[i][j] = projection;
+      for (let row = 0; row < column.length; row++) remaining[row] -= projection * column[row];
+    }
+  }
+
+  for (let i = size - 1; i >= 0; i--) {
+    for (let j = i + 1; j < size; j++) coefficients[i] -= upper[i][j] * coefficients[j];
+    coefficients[i] /= upper[i][i];
+  }
+
+  const slopes = [coefficients[1]];
+  for (let i = 0; i < values.length; i++) slopes.push(slopes[i] + coefficients[i + 2]);
+  const predict = distance => values.reduce(
+    (price, knot, i) => price + coefficients[i + 2] * Math.max(distance - knot, 0),
+    coefficients[0] + coefficients[1] * distance
+  );
+  return {predict, slopes};
+}
+
+const canvas = document.getElementById("plot");
+const ctx = canvas.getContext("2d");
+const handles = Array.from(document.querySelectorAll(".knot"));
+const choices = Array.from(document.getElementById("choices").querySelectorAll("button"));
+const slopesBody = document.getElementById("slopes");
+const pad = {left: 52, right: 12, top: 12, bottom: 45};
+const xMin = -0.16;
+const xWidth = 6.92;
+let fit;
+let drag;
+
+function knotBounds(index) {
+  const min = index === 0 ? minKnot : knots[index - 1] + knotGap;
+  const max = index === knots.length - 1 ? maxKnot : knots[index + 1] - knotGap;
+  return {min, max};
+}
+
+function moveKnot(index, requested) {
+  const {min, max} = knotBounds(index);
+  const next = Math.max(min, Math.min(max, requested));
+  if (next === knots[index]) return;
+  knots[index] = next;
+  update();
+}
+
+function update() {
+  fit = fitSpline(knots);
+  const breaks = [domain[0], ...knots.map(knot => knot / 10), domain[1]];
+  const rows = fit.slopes.map((slope, index) => {
+    const row = document.createElement("tr");
+    const distance = document.createElement("td");
+    const rate = document.createElement("td");
+    distance.textContent = breaks[index].toFixed(1) + " to " + breaks[index + 1].toFixed(1);
+    rate.textContent = slope.toFixed(2).replace("-", "−");
+    row.append(distance, rate);
+    return row;
+  });
+  slopesBody.replaceChildren(...rows);
+
+  for (const choice of choices) choice.setAttribute("aria-pressed", Number(choice.dataset.count) === knots.length);
+  handles.forEach((handle, index) => {
+    handle.hidden = index >= knots.length;
+    if (handle.hidden) return;
+    const {min, max} = knotBounds(index);
+    const value = (knots[index] / 10).toFixed(1);
+    handle.setAttribute("aria-valuemin", min / 10);
+    handle.setAttribute("aria-valuemax", max / 10);
+    handle.setAttribute("aria-valuenow", value);
+    handle.setAttribute("aria-valuetext", value + " miles");
+  });
+  draw();
+}
+
+function draw() {
+  const {width, height} = canvas.getBoundingClientRect();
+  if (!width || !height) return;
+  const scale = window.devicePixelRatio || 1;
+  const pixelWidth = Math.round(width * scale);
+  const pixelHeight = Math.round(height * scale);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const nodes = [domain[0], ...knots.map(knot => knot / 10), domain[1]];
+  const fitted = nodes.map(fit.predict);
+  const yMin = 32;
+  const yMax = 400;
+  const plotWidth = width - pad.left - pad.right;
+  const plotHeight = height - pad.top - pad.bottom;
+  const bottom = height - pad.bottom;
+  const x = distance => pad.left + (distance - xMin) / xWidth * plotWidth;
+  const y = price => bottom - (price - yMin) / (yMax - yMin) * plotHeight;
+  const yTicks = [];
+  for (let price = Math.ceil(yMin / 100) * 100; price <= yMax; price += 100) yTicks.push(price);
+
+  function line(x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "#dce5ec";
+  ctx.lineWidth = 1;
+  for (let distance = 0; distance <= 6; distance++) line(x(distance), pad.top, x(distance), bottom);
+  for (const price of yTicks) line(pad.left, y(price), width - pad.right, y(price));
+
+  ctx.fillStyle = "#75899a";
+  ctx.globalAlpha = 0.39;
+  const radius = width < 430 ? 2.5 : 3.25;
+  for (const [distance, price] of hotels) {
+    ctx.beginPath();
+    ctx.arc(x(distance), y(price), radius, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.strokeStyle = "#bd8a68";
+  ctx.setLineDash([4, 4]);
+  knots.forEach((knot, i) => line(x(knot / 10), bottom, x(knot / 10), y(fitted[i + 1])));
+  ctx.setLineDash([]);
+  ctx.strokeStyle = "#0063a7";
+  ctx.lineWidth = 3.1;
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(x(nodes[0]), y(fitted[0]));
+  for (let i = 1; i < nodes.length; i++) ctx.lineTo(x(nodes[i]), y(fitted[i]));
+  ctx.stroke();
+
+  ctx.strokeStyle = "#8798a6";
+  ctx.lineWidth = 1;
+  line(pad.left, pad.top, pad.left, bottom);
+  line(pad.left, bottom, width - pad.right, bottom);
+  ctx.fillStyle = "#455668";
+  ctx.font = "12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (let distance = 0; distance <= 6; distance++) ctx.fillText(distance, x(distance), bottom + 7);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const price of yTicks) ctx.fillText(price, pad.left - 7, y(price));
+
+  ctx.fillStyle = "#233344";
+  ctx.font = "600 13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Distance to city center (miles)", pad.left + plotWidth / 2, height - 8);
+  ctx.save();
+  ctx.translate(11, pad.top + plotHeight / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText("Hotel price (USD)", 0, 0);
+  ctx.restore();
+
+  knots.forEach((knot, index) => {
+    handles[index].style.left = x(knot / 10) + "px";
+    handles[index].style.top = y(fitted[index + 1]) + "px";
+  });
+}
+
+for (const choice of choices) {
+  choice.addEventListener("click", () => {
+    const count = Number(choice.dataset.count);
+    if (count === knots.length) return;
+    knots = defaultKnots.slice(0, count);
+    update();
+  });
+}
+
+const plot = canvas.parentElement;
+plot.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || drag || !handles.includes(event.target)) return;
+  let closest = Infinity;
+  // Touch targets can overlap when two knots are close. Use the nearest dot.
+  for (const [index, handle] of handles.entries()) {
+    if (handle.hidden) continue;
+    const rect = handle.getBoundingClientRect();
+    const offsetX = event.clientX - rect.left - rect.width / 2;
+    const offsetY = event.clientY - rect.top - rect.height / 2;
+    const gap = Math.hypot(offsetX, offsetY);
+    if (gap >= closest) continue;
+    closest = gap;
+    drag = {index, offsetX};
+  }
+  event.preventDefault();
+  handles[drag.index].focus({preventScroll: true});
+  plot.setPointerCapture(event.pointerId);
+});
+plot.addEventListener("pointermove", event => {
+  if (!drag || !plot.hasPointerCapture(event.pointerId)) return;
+  const {left, width} = canvas.getBoundingClientRect();
+  const relative = event.clientX - drag.offsetX - left - pad.left;
+  const distance = xMin + relative / (width - pad.left - pad.right) * xWidth;
+  moveKnot(drag.index, Math.round(10 * distance));
+});
+plot.addEventListener("lostpointercapture", () => { drag = undefined; });
+
+handles.forEach((handle, index) => {
+  handle.addEventListener("keydown", event => {
+    const {min, max} = knotBounds(index);
+    const moves = {
+      ArrowLeft: knots[index] - 1,
+      ArrowDown: knots[index] - 1,
+      ArrowRight: knots[index] + 1,
+      ArrowUp: knots[index] + 1,
+      Home: min,
+      End: max
+    };
+    if (!Object.hasOwn(moves, event.key)) return;
+    event.preventDefault();
+    moveKnot(index, moves[event.key]);
+  });
+});
+
+update();
+new ResizeObserver(draw).observe(canvas);
+</script>
+</body>
+</html>
