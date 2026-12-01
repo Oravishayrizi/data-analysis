@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explore LOWESS · Data Analytics</title>
+<style>
+  :root {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #233344;
+    --blue: #0063a7;
+    --orange: #a34a14;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: transparent; }
+  .wrapper {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: center;
+    gap: 18px;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 12px;
+  }
+  figure { margin: 0; min-width: 0; }
+  canvas { display: block; width: 100%; height: clamp(300px, 74vh, 560px); }
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px 16px;
+    margin-top: 6px;
+    font-size: .82rem;
+    color: #455668;
+  }
+  .key { display: inline-flex; gap: 6px; align-items: center; }
+  .key[hidden] { display: none; }
+  .key::before { content: ""; flex: none; width: 17px; }
+  .key-window::before { height: 11px; background: #e7f2fa; border: 1px dashed #5680a0; }
+  .key-points::before { width: 8px; height: 8px; background: #5685a7; border-radius: 50%; }
+  .key-curve::before { height: 3px; background: rgb(0 99 167 / .38); border-radius: 2px; }
+  .key-line::before { height: 3px; background: var(--blue); border-radius: 2px; }
+  .key-mean::before { width: 9px; height: 9px; background: var(--orange); border-radius: 50%; }
+  .panel { display: grid; gap: 10px; min-width: 0; }
+  h1 { margin: 0; font-size: 1.5rem; }
+  p { margin: 0; }
+  .instructions { font-size: .95rem; line-height: 1.4; }
+  .controls { display: grid; gap: 7px; padding: 10px 12px; border-radius: 8px; background: #f5f5f5; }
+  .buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  button {
+    min-height: 42px;
+    padding: 5px;
+    border: 2px solid var(--blue);
+    border-radius: 8px;
+    background: white;
+    color: var(--blue);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button:not(:disabled):hover { background: var(--blue); color: white; }
+  button:disabled { border-color: #b6c4cf; color: #647580; cursor: default; }
+  :focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+  .control-label { display: flex; justify-content: space-between; gap: 5px; font-size: 1rem; font-weight: 600; }
+  .control-label span { color: var(--blue); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; height: 28px; margin: 0; accent-color: var(--blue); }
+  .curve-toggle { display: flex; align-items: center; gap: 7px; min-height: 26px; font-size: .88rem; cursor: pointer; }
+  .curve-toggle input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--blue); }
+  .hint, .window { font-size: .82rem; line-height: 1.35; color: #455668; }
+  .window strong { color: #233344; font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 0; }
+  .stat { display: grid; align-content: center; gap: 2px; padding: 8px; border-radius: 8px; background: #e7f2fa; }
+  .stat-fit { background: #fff3e0; }
+  dt { color: #455668; font-size: .79rem; }
+  dd { margin: 0; color: var(--blue); font-weight: 700; font-size: 1.17rem; font-variant-numeric: tabular-nums; }
+  .stat-fit dd { color: var(--orange); }
+  @media (max-width: 720px) {
+    .wrapper { grid-template-columns: 1fr; align-items: start; gap: 14px; padding: 10px; }
+    canvas { height: clamp(280px, 48vh, 400px); }
+    .panel { width: 100%; max-width: 500px; justify-self: center; }
+  }
+</style>
+</head>
+<body>
+<main class="wrapper">
+  <figure>
+    <canvas id="plot" role="img" aria-label="Vienna hotel prices in US dollars against distance from the city center in miles, with the selected window, weighted local line, fitted mean, and optional LOWESS curve."></canvas>
+    <figcaption>
+      <span class="key key-window">Window</span>
+      <span class="key key-points">Darker points carry more weight</span>
+      <span class="key key-curve" id="lowess-curve-key">LOWESS curve</span>
+      <span class="key key-line">Local fitted line</span>
+      <span class="key key-mean">Fitted mean</span>
+    </figcaption>
+  </figure>
+  <section class="panel" aria-labelledby="heading">
+    <h1 id="heading">Explore LOWESS</h1>
+    <p class="instructions">Hotels closer to the selected distance get more weight. Hotels at the window boundary and beyond get zero weight. Fit a weighted straight line, then read its height at the selected distance. Repeating this across distances traces the LOWESS curve.</p>
+    <div class="controls">
+      <div class="buttons">
+        <button type="button" id="previous" aria-label="Previous distance">← Previous</button>
+        <button type="button" id="next" aria-label="Next distance">Next →</button>
+      </div>
+      <p class="hint">Use ← and → to move the selected distance.</p>
+      <label class="control-label" for="jump-size">Jump size <span id="jump-size-value" aria-hidden="true">0.25 mi</span></label>
+      <input id="jump-size" type="range" min="0.05" max="0.25" step="0.05" value="0.25" aria-valuetext="0.25 miles">
+      <p class="window">Window <strong id="window-bounds">—</strong></p>
+    </div>
+    <div class="controls">
+      <label class="control-label" for="span">Smoothing span <span id="span-value" aria-hidden="true">40%</span></label>
+      <!-- Tied distances can make a local line unidentified at smaller spans. -->
+      <input id="span" type="range" min="15" max="100" step="1" value="40" aria-valuetext="40 percent" aria-describedby="span-hint">
+      <p id="span-hint" class="hint">The span sets how many closest hotels define the window radius.</p>
+      <label class="curve-toggle"><input id="show-lowess-curve" type="checkbox" checked> Show LOWESS curve</label>
+    </div>
+    <dl class="stats" aria-live="polite" aria-atomic="true">
+      <div class="stat"><dt>Selected distance</dt><dd id="target">—</dd></div>
+      <div class="stat"><dt>Positive-weight hotels</dt><dd id="contributors">—</dd></div>
+      <div class="stat stat-fit"><dt>Fitted mean price</dt><dd id="fitted">—</dd></div>
+      <div class="stat"><dt>Local line slope</dt><dd id="slope">—</dd></div>
+    </dl>
+    <p class="hint" id="rank-warning" role="status" hidden>R uses a pseudoinverse here. All positive-weight hotels share one distance, so the local slope is unidentified.</p>
+  </section>
+</main>
+<script>
+"use strict";
+
+// Week 10 Vienna hotel sample: distance in miles and price in USD.
+const hotels = [
+  [1.7, 81], [1.4, 85], [1.7, 83], [1.2, 82], [0.9, 103], [1, 150], [1.1, 60], [0.8, 128],
+  [1.7, 85], [0.9, 77], [0.8, 78], [0.9, 78], [4.2, 77], [3.9, 77], [3.6, 95], [2.9, 208],
+  [3.4, 87], [2, 54], [1.7, 99], [1.7, 75], [2.1, 76], [1.9, 91], [1.7, 71], [0.2, 113],
+  [0.3, 156], [0.3, 133], [0.5, 123], [0.3, 219], [0.3, 152], [0.1, 115], [0.2, 138], [0.1, 146],
+  [0.5, 98], [0.3, 121], [0.2, 149], [0.3, 120], [0.4, 157], [0.2, 112], [0.3, 138], [0.3, 158],
+  [0.2, 218], [0.1, 218], [0.3, 135], [0.5, 179], [0.7, 157], [0.3, 146], [0.1, 157], [0.3, 108],
+  [0.8, 127], [0.4, 163], [0.1, 231], [0.4, 116], [0.6, 166], [0.3, 169], [0, 242], [0.5, 223],
+  [0.3, 149], [0.5, 114], [0.2, 139], [1.4, 79], [0.9, 110], [0.9, 88], [1.6, 59], [0.9, 119],
+  [0.9, 152], [1, 102], [1.1, 54], [1, 94], [0.9, 115], [0.9, 68], [0.2, 153], [0.3, 169],
+  [0.5, 182], [0.1, 142], [0.6, 110], [1.4, 82], [1.7, 82], [1.8, 66], [0.8, 169], [1.5, 109],
+  [0.7, 104], [0.9, 145], [0.8, 85], [1.3, 110], [0.6, 134], [1.3, 79], [1, 132], [0.6, 128],
+  [1.5, 99], [1.8, 86], [1, 63], [0.6, 134], [0.9, 79], [0.5, 138], [1, 113], [1.5, 84],
+  [0.9, 68], [1.5, 102], [1.6, 82], [1.1, 66], [0.8, 113], [1, 106], [1.6, 89], [0.8, 106],
+  [0.8, 100], [0.7, 75], [0.8, 84], [0.5, 151], [0.9, 87], [0.5, 117], [1.9, 120], [1.9, 383],
+  [1.5, 174], [2, 63], [1.5, 100], [1.4, 86], [1.8, 67], [1.3, 129], [1.3, 86], [0.7, 131],
+  [1.4, 80], [1.1, 93], [1.9, 77], [0.8, 140], [1, 99], [1.4, 105], [1.7, 100], [1.1, 82],
+  [1.8, 82], [1.9, 87], [1.6, 100], [1.6, 84], [0.8, 98], [1.8, 99], [1.6, 76], [0.8, 113],
+  [0.9, 110], [1, 184], [1.7, 99], [0.8, 122], [1.7, 122], [1.7, 105], [1.4, 109], [1.2, 105],
+  [3.1, 52], [4.1, 80], [1.8, 70], [1.9, 136], [2.1, 80], [2.4, 81], [3.6, 66], [2.8, 77],
+  [2.1, 69], [2.1, 83], [1.8, 77], [1.7, 121], [3.6, 68], [2, 63], [2.1, 101], [2.6, 75],
+  [3.6, 156], [3.7, 56], [2.4, 82], [2.6, 82], [4.1, 106], [3.1, 85], [2.6, 83], [2.9, 92],
+  [2, 117], [3.9, 66], [3.7, 81], [3.5, 109], [3.1, 97], [4.8, 74], [3.7, 69], [3.9, 83],
+  [3.9, 50], [3.7, 77], [5.3, 102], [6.6, 130], [3.2, 78], [3.3, 76], [4.5, 68], [2.7, 116],
+  [2.2, 172], [2.4, 87], [4.6, 90], [2.7, 100], [1.9, 84], [2.1, 185], [3, 85], [1.6, 110],
+  [1.6, 86], [1, 118], [0.9, 126], [1.3, 92], [0.8, 197], [1.2, 135], [1.2, 125], [0.8, 134],
+  [0.9, 91], [0.8, 110], [1.2, 100], [1.5, 95], [1.5, 73], [1, 100], [1.4, 58]
+];
+
+const observedDistances = hotels.map(([distance]) => distance);
+// Store the target in hundredths of a mile to avoid rounding drift between jumps.
+const minTarget = Math.round(Math.min(...observedDistances) * 100);
+const maxTarget = Math.round(Math.max(...observedDistances) * 100);
+const curveDistances = Array.from({ length: maxTarget - minTarget + 1 }, (_, offset) =>
+  (minTarget + offset) / 100
+);
+let targetHundredths = 99;
+
+function fitLocal(target, spanPercent) {
+  const gaps = hotels.map(([distance]) => Math.abs(distance - target));
+  const neighbors = Math.floor(spanPercent * hotels.length / 100);
+  const radius = gaps.slice().sort((a, b) => a - b)[neighbors - 1];
+  const weights = gaps.map(gap => Math.max(1 - (gap / radius) ** 3, 0) ** 3);
+
+  let sumWeight = 0;
+  let sumX = 0;
+  let sumY = 0;
+  let sumXX = 0;
+  let sumXY = 0;
+  let count = 0;
+  let left = Infinity;
+  let right = -Infinity;
+  for (const [index, [distance, price]] of hotels.entries()) {
+    const weight = weights[index];
+    if (weight <= 0) continue;
+    const x = distance - target;
+    sumWeight += weight;
+    sumX += weight * x;
+    sumY += weight * price;
+    sumXX += weight * x * x;
+    sumXY += weight * x * price;
+    count += 1;
+    left = Math.min(left, distance);
+    right = Math.max(right, distance);
+  }
+
+  // A window with only one supported distance identifies a mean but no slope.
+  const slope = left < right
+    ? (sumXY - sumX * sumY / sumWeight) / (sumXX - sumX ** 2 / sumWeight)
+    : null;
+  // Centering x at the target makes the local intercept its fitted mean.
+  const intercept = (sumY - (slope ?? 0) * sumX) / sumWeight;
+  // R scales both columns before taking a pseudoinverse. With a single
+  // off-target distance, both scaled columns share the fit equally.
+  const fitted = slope === null && left !== target ? intercept / 2 : intercept;
+  return {
+    radius, weights, count, slope, fitted,
+    left: Math.min(left, target), right: Math.max(right, target)
+  };
+}
+
+const canvas = document.getElementById("plot");
+const ctx = canvas.getContext("2d");
+const previous = document.getElementById("previous");
+const next = document.getElementById("next");
+const slider = document.getElementById("span");
+const jumpControl = document.getElementById("jump-size");
+const jumpReadout = document.getElementById("jump-size-value");
+const showCurve = document.getElementById("show-lowess-curve");
+const curveKey = document.getElementById("lowess-curve-key");
+const rankWarning = document.getElementById("rank-warning");
+const readouts = {
+  target: document.getElementById("target"),
+  count: document.getElementById("contributors"),
+  fitted: document.getElementById("fitted"),
+  slope: document.getElementById("slope"),
+  window: document.getElementById("window-bounds"),
+  span: document.getElementById("span-value")
+};
+const blue = "#0063a7";
+const orange = "#a34a14";
+let fit;
+let cachedCurve;
+
+function getSmoothCurve(span) {
+  if (cachedCurve?.span !== span) {
+    cachedCurve = {
+      span,
+      points: curveDistances.map(distance => [distance, fitLocal(distance, span).fitted])
+    };
+  }
+  return cachedCurve.points;
+}
+
+function fixed(value) {
+  return value.toFixed(2).replace("-", "−");
+}
+
+function updateJumpSize() {
+  const miles = fixed(Number(jumpControl.value));
+  jumpReadout.textContent = miles + " mi";
+  jumpControl.setAttribute("aria-valuetext", miles + " miles");
+}
+
+function update() {
+  const target = targetHundredths / 100;
+  const span = Number(slider.value);
+  fit = fitLocal(target, span);
+
+  previous.disabled = targetHundredths === minTarget;
+  next.disabled = targetHundredths === maxTarget;
+  slider.setAttribute("aria-valuetext", span + " percent");
+  readouts.span.textContent = span + "%";
+  readouts.window.textContent = fixed(target - fit.radius) + " to " + fixed(target + fit.radius) + " mi";
+  readouts.target.textContent = fixed(target) + " mi";
+  readouts.count.textContent = fit.count;
+  readouts.fitted.textContent = "$" + fixed(fit.fitted);
+  readouts.slope.textContent = fit.slope === null ? "— (ties)" : fixed(fit.slope) + " USD/mi";
+  rankWarning.hidden = fit.slope !== null;
+  draw();
+}
+
+function step(direction) {
+  const jumpHundredths = Math.round(Number(jumpControl.value) * 100);
+  const desiredTarget = targetHundredths + direction * jumpHundredths;
+  const nextTarget = Math.max(minTarget, Math.min(maxTarget, desiredTarget));
+  if (nextTarget === targetHundredths) return;
+  targetHundredths = nextTarget;
+  update();
+}
+
+function draw() {
+  curveKey.hidden = !showCurve.checked;
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height) return;
+  const scale = window.devicePixelRatio || 1;
+  const pixelWidth = Math.round(width * scale);
+  const pixelHeight = Math.round(height * scale);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const target = targetHundredths / 100;
+  const pad = { left: 52, right: 12, top: 12, bottom: 45 };
+  const plotWidth = width - pad.left - pad.right;
+  const plotHeight = height - pad.top - pad.bottom;
+  const bottom = height - pad.bottom;
+  const x = distance => pad.left + (distance + 0.16) / 6.92 * plotWidth;
+  const y = price => bottom - (price - 32) / 368 * plotHeight;
+  const pointRadius = width < 430 ? 2.5 : 3.25;
+
+  function line(x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  function point(cx, cy, radius) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+
+  // Clip the window and fitted line at the plot edges.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(pad.left, pad.top, plotWidth, plotHeight);
+  ctx.clip();
+  const windowLeft = x(target - fit.radius);
+  const windowRight = x(target + fit.radius);
+  ctx.fillStyle = "#e7f2fa";
+  ctx.fillRect(windowLeft, pad.top, windowRight - windowLeft, plotHeight);
+  ctx.strokeStyle = "#dce5ec";
+  ctx.lineWidth = 1;
+  for (let distance = 0; distance <= 6; distance += 1) line(x(distance), pad.top, x(distance), bottom);
+  for (let price = 100; price <= 400; price += 100) line(pad.left, y(price), width - pad.right, y(price));
+
+  ctx.strokeStyle = "#5680a0";
+  ctx.setLineDash([4, 4]);
+  line(windowLeft, pad.top, windowLeft, bottom);
+  line(windowRight, pad.top, windowRight, bottom);
+  ctx.strokeStyle = "#405c73";
+  line(x(target), bottom, x(target), y(fit.fitted));
+  ctx.setLineDash([]);
+
+  if (showCurve.checked) {
+    const [[firstDistance, firstPrice], ...remaining] = getSmoothCurve(Number(slider.value));
+    ctx.save();
+    ctx.strokeStyle = blue;
+    ctx.globalAlpha = 0.38;
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(x(firstDistance), y(firstPrice));
+    for (const [distance, price] of remaining) ctx.lineTo(x(distance), y(price));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.fillStyle = "#75899a";
+  ctx.globalAlpha = 0.26;
+  for (const [distance, price] of hotels) point(x(distance), y(price), pointRadius);
+
+  ctx.fillStyle = blue;
+  for (const [index, [distance, price]] of hotels.entries()) {
+    const weight = fit.weights[index];
+    if (weight <= 0) continue;
+    ctx.globalAlpha = 0.1 + 0.8 * weight;
+    point(x(distance), y(price), pointRadius + 0.4);
+  }
+  ctx.globalAlpha = 1;
+  if (fit.slope !== null) {
+    ctx.strokeStyle = blue;
+    ctx.lineWidth = 2.8;
+    const onLine = distance => fit.fitted + fit.slope * (distance - target);
+    line(x(fit.left), y(onLine(fit.left)), x(fit.right), y(onLine(fit.right)));
+  }
+
+  ctx.fillStyle = orange;
+  point(x(target), y(fit.fitted), 5.5);
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.strokeStyle = "#8798a6";
+  ctx.lineWidth = 1;
+  line(pad.left, pad.top, pad.left, bottom);
+  line(pad.left, bottom, width - pad.right, bottom);
+  ctx.fillStyle = "#455668";
+  ctx.font = "12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (let distance = 0; distance <= 6; distance += 1) ctx.fillText(distance, x(distance), bottom + 7);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (let price = 100; price <= 400; price += 100) ctx.fillText(price, pad.left - 7, y(price));
+
+  ctx.fillStyle = "#233344";
+  ctx.font = "600 13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Distance to city center (miles)", pad.left + plotWidth / 2, height - 8);
+  ctx.save();
+  ctx.translate(11, pad.top + plotHeight / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText("Hotel price (USD)", 0, 0);
+  ctx.restore();
+}
+
+previous.addEventListener("click", () => step(-1));
+next.addEventListener("click", () => step(1));
+slider.addEventListener("input", update);
+jumpControl.addEventListener("input", updateJumpSize);
+showCurve.addEventListener("change", draw);
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.target === slider || event.target === jumpControl) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  step(event.key === "ArrowRight" ? 1 : -1);
+});
+updateJumpSize();
+update();
+new ResizeObserver(draw).observe(canvas);
+</script>
+</body>
+</html>
