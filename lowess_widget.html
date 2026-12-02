@@ -95,15 +95,13 @@
   </figure>
   <section class="panel" aria-labelledby="heading">
     <h1 id="heading">Explore LOWESS</h1>
-    <p class="instructions">Hotels closer to the selected distance get more weight. Hotels at the window boundary and beyond get zero weight. Fit a weighted straight line, then read its height at the selected distance. Repeating this across distances traces the LOWESS curve.</p>
+    <p class="instructions">Hotels closer to the selected distance get more weight. Hotels at the window boundary and beyond get zero weight. Keep these distance weights fixed and fit a weighted straight line. Its height at the selected distance is the fitted mean. Connect the fitted means at the recorded distances to draw the LOWESS curve.</p>
     <div class="controls">
       <div class="buttons">
         <button type="button" id="previous" aria-label="Previous distance">← Previous</button>
         <button type="button" id="next" aria-label="Next distance">Next →</button>
       </div>
-      <p class="hint">Use ← and → to move the selected distance.</p>
-      <label class="control-label" for="jump-size">Jump size <span id="jump-size-value" aria-hidden="true">0.25 mi</span></label>
-      <input id="jump-size" type="range" min="0.05" max="0.25" step="0.05" value="0.25" aria-valuetext="0.25 miles">
+      <p class="hint">Use ← and → to move between recorded distances.</p>
       <p class="window">Window <strong id="window-bounds">—</strong></p>
     </div>
     <div class="controls">
@@ -116,10 +114,10 @@
     <dl class="stats" aria-live="polite" aria-atomic="true">
       <div class="stat"><dt>Selected distance</dt><dd id="target">—</dd></div>
       <div class="stat"><dt>Positive-weight hotels</dt><dd id="contributors">—</dd></div>
-      <div class="stat stat-fit"><dt>Fitted mean price</dt><dd id="fitted">—</dd></div>
+      <div class="stat stat-fit"><dt id="fit-label">Fitted mean price</dt><dd id="fitted">—</dd></div>
       <div class="stat"><dt>Local line slope</dt><dd id="slope">—</dd></div>
     </dl>
-    <p class="hint" id="rank-warning" role="status" hidden>R uses a pseudoinverse here. All positive-weight hotels share one distance, so the local slope is unidentified.</p>
+    <p class="hint" id="rank-warning" role="status" hidden>All positive-weight hotels share one distance. The local slope is undefined, so the widget uses their weighted mean price.</p>
   </section>
 </main>
 <script>
@@ -155,14 +153,9 @@ const hotels = [
   [0.9, 91], [0.8, 110], [1.2, 100], [1.5, 95], [1.5, 73], [1, 100], [1.4, 58]
 ];
 
-const observedDistances = hotels.map(([distance]) => distance);
-// Store the target in hundredths of a mile to avoid rounding drift between jumps.
-const minTarget = Math.round(Math.min(...observedDistances) * 100);
-const maxTarget = Math.round(Math.max(...observedDistances) * 100);
-const curveDistances = Array.from({ length: maxTarget - minTarget + 1 }, (_, offset) =>
-  (minTarget + offset) / 100
-);
-let targetHundredths = 99;
+const observedDistances = [...new Set(hotels.map(([distance]) => distance))].sort((a, b) => a - b);
+const lastTargetIndex = observedDistances.length - 1;
+let targetIndex = observedDistances.findIndex(distance => distance >= 1);
 
 function fitLocal(target, spanPercent) {
   const gaps = hotels.map(([distance]) => Math.abs(distance - target));
@@ -196,11 +189,8 @@ function fitLocal(target, spanPercent) {
   const slope = left < right
     ? (sumXY - sumX * sumY / sumWeight) / (sumXX - sumX ** 2 / sumWeight)
     : null;
-  // Centering x at the target makes the local intercept its fitted mean.
-  const intercept = (sumY - (slope ?? 0) * sumX) / sumWeight;
-  // R scales both columns before taking a pseudoinverse. With a single
-  // off-target distance, both scaled columns share the fit equally.
-  const fitted = slope === null && left !== target ? intercept / 2 : intercept;
+  // The intercept is the fit at the target and reduces to a weighted mean for ties.
+  const fitted = (sumY - (slope ?? 0) * sumX) / sumWeight;
   return {
     radius, weights, count, slope, fitted,
     left: Math.min(left, target), right: Math.max(right, target)
@@ -212,14 +202,13 @@ const ctx = canvas.getContext("2d");
 const previous = document.getElementById("previous");
 const next = document.getElementById("next");
 const slider = document.getElementById("span");
-const jumpControl = document.getElementById("jump-size");
-const jumpReadout = document.getElementById("jump-size-value");
 const showCurve = document.getElementById("show-lowess-curve");
 const curveKey = document.getElementById("lowess-curve-key");
 const rankWarning = document.getElementById("rank-warning");
 const readouts = {
   target: document.getElementById("target"),
   count: document.getElementById("contributors"),
+  fitLabel: document.getElementById("fit-label"),
   fitted: document.getElementById("fitted"),
   slope: document.getElementById("slope"),
   window: document.getElementById("window-bounds"),
@@ -234,7 +223,7 @@ function getSmoothCurve(span) {
   if (cachedCurve?.span !== span) {
     cachedCurve = {
       span,
-      points: curveDistances.map(distance => [distance, fitLocal(distance, span).fitted])
+      points: observedDistances.map(distance => [distance, fitLocal(distance, span).fitted])
     };
   }
   return cachedCurve.points;
@@ -244,36 +233,30 @@ function fixed(value) {
   return value.toFixed(2).replace("-", "−");
 }
 
-function updateJumpSize() {
-  const miles = fixed(Number(jumpControl.value));
-  jumpReadout.textContent = miles + " mi";
-  jumpControl.setAttribute("aria-valuetext", miles + " miles");
-}
-
 function update() {
-  const target = targetHundredths / 100;
+  const target = observedDistances[targetIndex];
   const span = Number(slider.value);
   fit = fitLocal(target, span);
 
-  previous.disabled = targetHundredths === minTarget;
-  next.disabled = targetHundredths === maxTarget;
+  previous.disabled = targetIndex === 0;
+  next.disabled = targetIndex === lastTargetIndex;
   slider.setAttribute("aria-valuetext", span + " percent");
   readouts.span.textContent = span + "%";
   readouts.window.textContent = fixed(target - fit.radius) + " to " + fixed(target + fit.radius) + " mi";
   readouts.target.textContent = fixed(target) + " mi";
   readouts.count.textContent = fit.count;
+  const tied = fit.slope === null;
+  readouts.fitLabel.textContent = tied ? "Local mean price" : "Fitted mean price";
   readouts.fitted.textContent = "$" + fixed(fit.fitted);
-  readouts.slope.textContent = fit.slope === null ? "— (ties)" : fixed(fit.slope) + " USD/mi";
-  rankWarning.hidden = fit.slope !== null;
+  readouts.slope.textContent = tied ? "— (ties)" : fixed(fit.slope) + " USD/mi";
+  rankWarning.hidden = !tied;
   draw();
 }
 
 function step(direction) {
-  const jumpHundredths = Math.round(Number(jumpControl.value) * 100);
-  const desiredTarget = targetHundredths + direction * jumpHundredths;
-  const nextTarget = Math.max(minTarget, Math.min(maxTarget, desiredTarget));
-  if (nextTarget === targetHundredths) return;
-  targetHundredths = nextTarget;
+  const nextIndex = Math.max(0, Math.min(lastTargetIndex, targetIndex + direction));
+  if (nextIndex === targetIndex) return;
+  targetIndex = nextIndex;
   update();
 }
 
@@ -289,7 +272,7 @@ function draw() {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  const target = targetHundredths / 100;
+  const target = observedDistances[targetIndex];
   const pad = { left: 52, right: 12, top: 12, bottom: 45 };
   const plotWidth = width - pad.left - pad.right;
   const plotHeight = height - pad.top - pad.bottom;
@@ -400,16 +383,14 @@ function draw() {
 previous.addEventListener("click", () => step(-1));
 next.addEventListener("click", () => step(1));
 slider.addEventListener("input", update);
-jumpControl.addEventListener("input", updateJumpSize);
 showCurve.addEventListener("change", draw);
 document.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.target === slider || event.target === jumpControl) return;
+  if (event.defaultPrevented || event.target === slider) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
   step(event.key === "ArrowRight" ? 1 : -1);
 });
-updateJumpSize();
 update();
 new ResizeObserver(draw).observe(canvas);
 </script>
